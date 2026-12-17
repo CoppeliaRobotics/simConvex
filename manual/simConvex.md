@@ -16,16 +16,16 @@ Computes the HACD convex decomposition of a shape
 #### Synopsis:
 
 ```lua
-int[] convexShapeHandles = simConvex.hacd(int shapeHandle, map params)
+handle[] convexShapes = simConvex.hacd(handle shape, map params)
 ```
 
 ```python
-list convexShapeHandles = simConvex.hacd(int shapeHandle, dict params)
+list convexShapes = simConvex.hacd(handle shape, dict params)
 ```
 
 #### Parameters:
 
-- **shapeHandle** (int): the handle of the shape
+- **shape** (handle): the shape
 - **params** (map): a map with optional parameters. Can be nil. Allowed parameters are:
   - min_cluster_cnt (default: 1)
   - max_concavity (default: 100.0)
@@ -38,11 +38,11 @@ list convexShapeHandles = simConvex.hacd(int shapeHandle, dict params)
 
 #### Return values:
 
-- **convexShapeHandles** (int[]): the convex decomposition
+- **convexShapes** (handle[]): the convex decomposition
 
 #### See also:
 
-[vhacd](#vhacd), [hull](#hull)
+[vhacd](#vhacd), [coacd](#coacd), [hull](#hull)
 
 ### <a name="hull" id="hull"></a> <a name="simConvex.hull" id="simConvex.hull"></a> simConvex.hull
 
@@ -51,25 +51,25 @@ Computes the convex hull of one or more objects
 #### Synopsis:
 
 ```lua
-int convexShapeHandle = simConvex.hull(int[] objectHandles, float growth = 0.0)
+handle convexShape = simConvex.hull(handle[] objects, float growth = 0.0)
 ```
 
 ```python
-int convexShapeHandle = simConvex.hull(list objectHandles, float growth = 0.0)
+handle convexShape = simConvex.hull(list objects, float growth = 0.0)
 ```
 
 #### Parameters:
 
-- **objectHandles** (int[]): the handles of objects. Only shapes, dummies, OC-trees and point clouds are taken into account
+- **objects** (handle[]): the handles of objects. Only shapes, dummies, OC-trees and point clouds are taken into account
 - **growth** (float, default: 0.0): an optional growth
 
 #### Return values:
 
-- **convexShapeHandle** (int): the convex hull
+- **convexShape** (handle): the convex hull
 
 #### See also:
 
-[qhull](#qhull), [hacd](#hacd), [vhacd](#vhacd)
+[qhull](#qhull), [hacd](#hacd), [vhacd](#vhacd), [coacd](#coacd)
 
 ### <a name="qhull" id="qhull"></a> <a name="simConvex.qhull" id="simConvex.qhull"></a> simConvex.qhull
 
@@ -106,16 +106,16 @@ Computes the V-HACD convex decomposition of a shape
 #### Synopsis:
 
 ```lua
-int[] convexShapeHandles = simConvex.vhacd(int shapeHandle, map params)
+handle[] convexShapes = simConvex.vhacd(handle shape, map params)
 ```
 
 ```python
-list convexShapeHandles = simConvex.vhacd(int shapeHandle, dict params)
+list convexShapes = simConvex.vhacd(handle shape, dict params)
 ```
 
 #### Parameters:
 
-- **shapeHandle** (int): the handle of the shape
+- **shape** (handle): the shape
 - **params** (map): a map with optional parameters. Can be nil. Allowed parameters are:
   - resolution (default: 100000)
   - concavity (default: 0.1)
@@ -130,8 +130,52 @@ list convexShapeHandles = simConvex.vhacd(int shapeHandle, dict params)
 
 #### Return values:
 
-- **convexShapeHandles** (int[]): the convex decomposition
+- **convexShapes** (handle[]): the convex decomposition
 
 #### See also:
 
-[hacd](#hacd), [hull](#hull)
+[hacd](#hacd), [coacd](#coacd), [hull](#hull)
+
+### <a name="coacd" id="coacd"></a> <a name="simConvex.coacd" id="simConvex.coacd"></a> simConvex.coacd
+
+Computes the COACD convex decomposition of a shape
+
+#### Synopsis:
+
+```lua
+handle[] convexShapes = simConvex.coacd(handle shape, map params)
+```
+
+```python
+list convexShapes = simConvex.coacd(handle shape, dict params)
+```
+
+#### Parameters:
+
+- **shape** (handle): the shape
+- **params** (map): a map with optional parameters. Can be nil. Allowed parameters are:
+  - threshold (default: 0.05)
+  - max_convex_hull (default: -1)
+  - preprocess_mode (default: 'auto')
+  - preprocess_resolution (default: 50)
+  - resolution (default: 2000)
+  - mcts_nodes (default: 20)
+  - mcts_iterations (default: 150)
+  - mcts_max_depth (default: 3)
+  - pca (default: False)
+  - merge (default: True)
+  - decimate (default: False)
+  - max_ch_vertex (default: 256)
+  - extrude (default: False)
+  - extrude_margin (default: 0.01)
+  - apx_mode (default: 'ch')
+  - seed (default: 0)
+  - real_metric (default: False)
+
+#### Return values:
+
+- **convexShapes** (handle[]): the convex decomposition
+
+#### See also:
+
+[hacd](#hacd), [vhacd](#vhacd), [hull](#hull)

@@ -1,67 +1,98 @@
-#luaExec wrapper = 'pythonWrapper-2'
-
 '''luaExec
 function sysCall_info()
     return {autoStart = false, menu = 'Geometry / Mesh\nConvex decomposition\nCoACD...'}
 end
 '''
 
+from types import SimpleNamespace
+
+import numpy as np
+
+import sim
+import simUI
+import simConvex
+
+state = SimpleNamespace()
+
+duplicateOptions = {
+    'noScripts': True,
+    'noCustomData': True,
+    'noObjectRefs': True,
+    'noTextures': True,
+    'noDna': True,
+}
+
+
 def sysCall_nonSimulation():
-    if self.leaveNow:
-        simUI.destroy(self.ui)
-        if hasattr(self, 'params'):
+    if state.leaveNow:
+        simUI.destroy(state.ui)
+        if hasattr(state, 'params'):
             generated = []
-            if len(self.sel) > 0:
-                generated = generate(self.params)
-            for c in self.convexSel:
+            if len(state.sel) > 0:
+                generated = generate(state.params)
+            for c in state.convexSel:
                 # Some shapes are already convex. Simply duplicate them:
-                generated.append(sim.copyPasteObjects([c], 2|4|8|16|32)[0])
-            sim.setObjectSel(generated)
+                generated.append(
+                    sim.scene.duplicateObjects([c], duplicateOptions)[0])
+            sim.scene.selection = generated
             convex = True
             for c in generated:
-                inf, *_ = sim.getShapeGeomInfo(c)
-                if (inf & 4) == 0:
+                if not c.convex:
                     convex = False
             if not convex:
-                sim.addLog(sim.verbosity_scripterrors, 'One or more of the generated shapes is not convex.')
+                sim.app.logError(
+                    'One or more of the generated shapes is not convex.')
         else:
-            if not self.abort:
-                simUI.msgBox(simUI.msgbox_type.info, simUI.msgbox_buttons.ok, "Convex Decomposition", 'The resulting selection is effectively empty, indicating it does not contain any non-convex shapes that meet the specified inclusion criteria..')
-                sim.setObjectSel({})
-        return {'cmd' : 'cleanup'}
+            if not state.abort:
+                simUI.msgBox(
+                    simUI.msgbox_type.info,
+                    simUI.msgbox_buttons.ok,
+                    "Convex Decomposition",
+                    'The resulting selection is effectively empty, indicating '
+                    'it does not contain any non-convex shapes that meet the '
+                    'specified inclusion criteria..')
+                sim.scene.selection = []
+        sim.self.reset()
+
 
 def sysCall_init():
-    sim = require('sim-1')
-    simUI = require('simUI')
-    simConvex = require('simConvex')
-
-    self.leaveNow = False
-    self.abort = False
-    sel = sim.getObjectSel()
-    if len(sel) == 0 or sim.getSimulationState() != sim.simulation_stopped:
-        simUI.msgBox(simUI.msgbox_type.info, simUI.msgbox_buttons.ok, "Convex Decomposition", 'Make sure that at least one object is selected, and that simulation is not running.')
+    state.leaveNow = False
+    state.abort = False
+    sel = sim.scene.selection
+    if len(sel) == 0 or sim.scene.simulation.state != sim.simulationState.stopped:
+        simUI.msgBox(
+            simUI.msgbox_type.info,
+            simUI.msgbox_buttons.ok,
+            "Convex Decomposition",
+            'Make sure that at least one object is selected, and that '
+            'simulation is not running.')
     else:
         missingPackages = checkPackages()
         if len(missingPackages) > 0:
-            msg = 'You are missing some Python package that you should install with:\n' + sim.getProperty(sim.handle_app, 'defaultPython') + ' -m pip install ' + missingPackages
-            simUI.msgBox(simUI.msgbox_type.warning, simUI.msgbox_buttons.ok, "Convex Decomposition", msg)
-            sim.addLog(sim.verbosity_errors, msg)
-        self.threshold = 100
-        self.max_convex_hull = 101
-        self.preprocess_mode = 102
-        self.preprocess_resolution = 103
-        self.resolution = 104
-        self.mcts_nodes = 105
-        self.mcts_iterations = 106
-        self.mcts_max_depth = 107
-        self.seed = 108
-        self.pca = 109
-        self.merge = 110
-        self.model_shapes = 111
-        self.hidden_shapes = 112
-        self.adopt_colors = 113
-        self.gen = 114
-        self.ui = simUI.create(
+            msg = ('You are missing some Python package that you should install with:\n'
+                   + sim.app.defaultPython + ' -m pip install ' + missingPackages)
+            simUI.msgBox(
+                simUI.msgbox_type.warning,
+                simUI.msgbox_buttons.ok,
+                "Convex Decomposition", msg)
+            sim.app.logError(msg)
+        state.threshold = 100
+        state.max_convex_hull = 101
+        state.preprocess_mode = 102
+        state.preprocess_resolution = 103
+        state.resolution = 104
+        state.mcts_nodes = 105
+        state.mcts_iterations = 106
+        state.mcts_max_depth = 107
+        state.seed = 108
+        state.pca = 109
+        state.merge = 110
+        state.model_shapes = 111
+        state.hidden_shapes = 112
+        state.adopt_colors = 113
+        state.gen = 114
+        state.print_details = 115
+        state.ui = simUI.create(
           '''
           <ui title="CoACD Convex Decomposition" closeable="true" on-close="onClose" modal="true">
             <group flat="true" content-margins="0,0,0,0" layout="form">
@@ -89,10 +120,12 @@ def sysCall_init():
             <checkbox id="111" text="include model shapes" checked="false" on-change="updateUi" />
             <checkbox id="112" text="exclude hidden shapes" checked="false" on-change="updateUi" />
             <checkbox id="113" text="adopt colors" checked="true" on-change="updateUi" />
+            <checkbox id="115" text="print processing details" checked="true" on-change="updateUi" />
             <button id="114" text="Generate" on-click="initGenerate" />
           </ui>
           '''
         )
+
 
 def checkPackages():
     retVal = ''
@@ -110,130 +143,166 @@ def checkPackages():
         retVal += 'coacd'
     return retVal
 
+
 def onClose(ui):
-    self.leaveNow = True
-    self.abort = True
+    state.leaveNow = True
+    state.abort = True
+
 
 def updateUi(ui, a, b):
     pass
 
+
 def initGenerate(ui, a):
-    includeModelShapes = simUI.getCheckboxValue(self.ui, self.model_shapes) > 0
-    excludeHiddenShapes = simUI.getCheckboxValue(self.ui, self.hidden_shapes) > 0
-    self.adoptColors = simUI.getCheckboxValue(self.ui, self.adopt_colors) > 0
-    s = sim.getObjectSel()
+    includeModelShapes = simUI.getCheckboxValue(state.ui, state.model_shapes) > 0
+    excludeHiddenShapes = simUI.getCheckboxValue(state.ui, state.hidden_shapes) > 0
+    state.adoptColors = simUI.getCheckboxValue(state.ui, state.adopt_colors) > 0
+    state.printDetails = simUI.getCheckboxValue(state.ui, state.print_details) > 0
+    s = sim.scene.selection
     selMap = {}
     for h in s:
-        if sim.getModelProperty(h) == sim.modelproperty_not_model or not includeModelShapes:
+        if not h.modelBase or not includeModelShapes:
             selMap[h] = True
         else:
-            tree = sim.getObjectsInTree(h, sim.sceneobject_shape)
-            for t in tree:
-                selMap[t] = True
-    self.sel = []
-    self.convexSel = []
+            for t in h.tree:
+                if t.type == 'shape':
+                    selMap[t] = True
+            if h.type == 'shape':
+                selMap[h] = True
+    state.sel = []
+    state.convexSel = []
     for obj in selMap:
-        if sim.getObjectType(obj) == sim.sceneobject_shape:
-            if not excludeHiddenShapes or (sim.getObjectInt32Param(obj, sim.objintparam_visible) > 0):
-                t, *_ = sim.getShapeGeomInfo(obj)
-                if (t & 4) == 0:
+        if obj.type == 'shape':
+            if not excludeHiddenShapes or obj.visible:
+                if not obj.convex:
                     # not convex
-                    self.sel.append(obj)
+                    state.sel.append(obj)
                 else:
-                    self.convexSel.append(obj)
+                    state.convexSel.append(obj)
 
-    self.leaveNow = True
-    if len(self.sel) + len(self.convexSel) > 0:
-        self.params = {}
+    state.leaveNow = True
+    if len(state.sel) + len(state.convexSel) > 0:
+        state.params = {}
 
-        self.params['threshold'] = float(simUI.getSpinboxValue(self.ui, self.threshold))
-        self.params['max_convex_hull'] = int(simUI.getSpinboxValue(self.ui, self.max_convex_hull))
-        self.params['preprocess_mode'] = simUI.getEditValue(self.ui, self.preprocess_mode)
-        self.params['preprocess_resolution'] = int(simUI.getSpinboxValue(self.ui, self.preprocess_resolution))
-        self.params['resolution'] = int(simUI.getSpinboxValue(self.ui, self.resolution))
-        self.params['mcts_nodes'] = int(simUI.getSpinboxValue(self.ui, self.mcts_nodes))
-        self.params['mcts_iterations'] = int(simUI.getSpinboxValue(self.ui, self.mcts_iterations))
-        self.params['mcts_max_depth'] = int(simUI.getSpinboxValue(self.ui, self.mcts_max_depth))
-        self.params['seed'] = int(simUI.getSpinboxValue(self.ui, self.seed))
-        self.params['pca'] = simUI.getCheckboxValue(self.ui, self.pca) > 0
-        self.params['merge'] = simUI.getCheckboxValue(self.ui, self.merge) > 0
+        state.params['threshold'] = float(simUI.getSpinboxValue(state.ui, state.threshold))
+        state.params['max_convex_hull'] = int(simUI.getSpinboxValue(state.ui, state.max_convex_hull))
+        state.params['preprocess_mode'] = simUI.getEditValue(state.ui, state.preprocess_mode)
+        state.params['preprocess_resolution'] = int(simUI.getSpinboxValue(state.ui, state.preprocess_resolution))
+        state.params['resolution'] = int(simUI.getSpinboxValue(state.ui, state.resolution))
+        state.params['mcts_nodes'] = int(simUI.getSpinboxValue(state.ui, state.mcts_nodes))
+        state.params['mcts_iterations'] = int(simUI.getSpinboxValue(state.ui, state.mcts_iterations))
+        state.params['mcts_max_depth'] = int(simUI.getSpinboxValue(state.ui, state.mcts_max_depth))
+        state.params['seed'] = int(simUI.getSpinboxValue(state.ui, state.seed))
+        state.params['pca'] = simUI.getCheckboxValue(state.ui, state.pca) > 0
+        state.params['merge'] = simUI.getCheckboxValue(state.ui, state.merge) > 0
+
+
+def getShapeMesh(shape):
+    mesh = shape.meshes[0]
+    vertices = np.asarray(mesh.vertices, dtype=float)
+    if vertices.shape[0] == 3:
+        vertices = vertices.T
+    indices = np.asarray(mesh.indices, dtype=np.int64).reshape(-1, 3)
+    return vertices, indices
+
 
 def generate(params):
+    import coacd
+    try:
+        if hasattr(coacd, 'set_log_level'):
+            coacd.set_log_level('info' if state.printDetails else 'off')
+    except Exception:
+        pass
     generated = []
     cnt = 1
-    for h in self.sel:
-        vert, ind, *_ = sim.getShapeMesh(h)
-        sim.addLog(sim.verbosity_scriptinfos, 'Generating CoACD convex decomposed equivalent shape ({}/{})... (input shape has {} triangular faces)'.format(cnt, len(self.sel), len(ind) / 3))
-        nh = getConvexDecomposed(h, params, self.adoptColors)
+    for h in state.sel:
+        vertices, indices = getShapeMesh(h)
+        sim.app.logInfo(
+            'Generating CoACD convex decomposed equivalent shape ({}/{})... '
+            '(input shape has {} triangular faces)'.format(
+                cnt, len(state.sel), len(indices)))
+        nh = getConvexDecomposed(h, params, state.adoptColors)
         generated.append(nh)
-        vert, ind, *_ = sim.getShapeMesh(nh)
-        sim.addLog(sim.verbosity_scriptinfos, 'Done. (output shape has {} triangular faces)'.format(len(ind) / 3))
+        vertices, indices = getShapeMesh(nh)
+        sim.app.logInfo('Done. (output shape has {} triangular faces)'.format(len(indices)))
         cnt += 1
-    sim.announceSceneContentChange()
+    sim.scene.announceChange()
     return generated
+
 
 def extractSimpleShapes(shapes):
     retVal = []
     for shape in shapes:
-        t, *_ = sim.getShapeGeomInfo(shape)
-        if t & 1 != 0:
-            nshapes = sim.ungroupShape(shape)
+        if shape.compound:
+            nshapes = shape.ungroup()
             retVal.extend(extractSimpleShapes(nshapes))
         else:
             retVal.append(shape)
     return retVal
 
+
 def getConvexDecomposed(shapeHandle, params, adoptColor):
-    import numpy as np
     import coacd
-    allShapes = sim.copyPasteObjects({shapeHandle}, 2|4|8|16|32)
+
+    allShapes = sim.scene.duplicateObjects([shapeHandle], duplicateOptions)
     allShapes = extractSimpleShapes(allShapes)
     newShapes = []
     for shape in allShapes:
-        pose = sim.getObjectPose(shape)
-        vertices, indices, normals = sim.getShapeMesh(shape)
-        vertices = sim.multiplyVector(pose, vertices)
-        vertices = np.array(vertices).reshape(-1, 3)
-        indices = np.array(indices).reshape(-1, 3)
+        pose = shape.worldPose
+        vertices, indices = getShapeMesh(shape)
+        vertices = ((pose.q.torotation() @ vertices.T).T
+                    + np.asarray(pose.t, dtype=float).reshape(3))
         mesh = coacd.Mesh(vertices, indices)
         parts = coacd.run_coacd(mesh, **params)
         for part in parts:
-            vert = part[0].flatten().tolist()
-            ind = part[1].flatten().tolist()
-            nshape = sim.createShape(0, 0.0, vert, ind)
+            partVertices = np.asarray(part[0], dtype=float)
+            partIndices = np.asarray(part[1], dtype=np.int64).reshape(-1, 3)
+            nshape = sim.scene.createObject({
+                'type': 'shape',
+                'showEdges': False,
+                'culling': False,
+                'shadingAngle': 0.0,
+                'mesh': {
+                    'vertices': sim.Matrix(
+                        3, len(partVertices),
+                        partVertices.T.ravel(order='C').tolist()),
+                    'indices': partIndices.ravel(order='C').tolist(),
+                },
+            })
 
-            t, *_ = sim.getShapeGeomInfo(nshape)
-            if (t & 4) == 0:
+            if not nshape.convex:
                 # The sub-shape is not convex somehow. Improve:
                 oldS = nshape
-                nshape = simConvex.hull([oldS])
-                sim.removeObjects([oldS])
-            sim.relocateShapeFrame(nshape, [0, 0, 0, 0, 0, 0, 0])
+                hullHandle = simConvex.hull([oldS.handle])
+                nshape = (sim.Object(hullHandle)
+                          if isinstance(hullHandle, int) else hullHandle)
+                sim.scene.removeObjects([oldS])
+            nshape.relocateFrame()
             if adoptColor:
-                sim.setObjectColor(nshape, 0, sim.colorcomponent_ambient_diffuse, sim.getObjectColor(shape, 0, sim.colorcomponent_ambient_diffuse))
-                angle = sim.getObjectFloatParam(shape, sim.shapefloatparam_shading_angle)
-                sim.setObjectFloatParam(nshape, sim.shapefloatparam_shading_angle, angle)
+                nshape.applyColor.diffuse = shape.meshes[0].color.diffuse
+                nshape.applyShadingAngle = shape.meshes[0].shadingAngle
             newShapes.append(nshape)
-    sim.removeObjects(allShapes)
+
+    sim.scene.removeObjects(allShapes)
     if len(newShapes) > 1:
-        newShape = sim.groupShapes(newShapes)
+        newShape = sim.scene.groupShapes(newShapes)
     else:
         newShape = newShapes[0]
 
     # Pose, BB:
-    pose = sim.getObjectPose(shapeHandle)
-    sim.relocateShapeFrame(newShape, pose)
-    sim.alignShapeBB(newShape, [0, 0, 0, 0, 0, 0, 0])
+    pose = shapeHandle.worldPose
+    newShape.relocateFrame(pose)
+    newShape.alignBoundingBox()
 
     # Dynamic aspects:
-    sim.setObjectInt32Param(newShape, sim.shapeintparam_respondable, sim.getObjectInt32Param(shapeHandle, sim.shapeintparam_respondable))
-    sim.setObjectInt32Param(newShape, sim.shapeintparam_respondable_mask, sim.getObjectInt32Param(shapeHandle, sim.shapeintparam_respondable_mask))
-    sim.setObjectInt32Param(newShape, sim.shapeintparam_static, sim.getObjectInt32Param(shapeHandle, sim.shapeintparam_static))
-    sim.setShapeMass(newShape, sim.getShapeMass(shapeHandle))
-    inertiaMatrix, com = sim.getShapeInertia(shapeHandle)
-    sim.setShapeInertia(newShape, inertiaMatrix, com)
+    newShape.dynamics.respondable = shapeHandle.dynamics.respondable
+    newShape.dynamics.respondableMask = shapeHandle.dynamics.respondableMask
+    newShape.dynamics.dynamic = shapeHandle.dynamics.dynamic
+    newShape.dynamics.mass = shapeHandle.dynamics.mass
+    newShape.dynamics.inertiaMatrix = shapeHandle.dynamics.inertiaMatrix
+    newShape.dynamics.centerOfMass = shapeHandle.dynamics.centerOfMass
 
     # Various:
-    sim.setObjectAlias(newShape, sim.getObjectAlias(shapeHandle) + '_convexDecomposed')
+    newShape.name = shapeHandle.name + '_convexDecomposed'
 
     return newShape

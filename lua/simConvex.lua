@@ -82,4 +82,161 @@ function simConvex._ghull(vertices, growth)
     return vert, ind
 end
 
+simConvex.hacd = wrap(simConvex.hacd, function(origFunc)
+    return function(obj, op)
+        local sim = require'sim-2'
+        if isinstance(obj, sim.Object) then
+            return sim.ObjectArray(origFunc(obj.handle, op))
+        else
+            return origFunc(obj, op)
+        end
+    end
+end)
+
+simConvex.vhacd = wrap(simConvex.vhacd, function(origFunc)
+    return function(obj, op)
+        local sim = require'sim-2'
+        if isinstance(obj, sim.Object) then
+            return sim.ObjectArray(origFunc(obj.handle, op))
+        else
+            return origFunc(obj, op)
+        end
+    end
+end)
+
+-- Supported options (passed through to coacd.run_coacd, with CoACD defaults):
+-- threshold, max_convex_hull, preprocess_mode, preprocess_resolution,
+-- resolution, mcts_nodes, mcts_iterations, mcts_max_depth, pca, merge,
+-- decimate, max_ch_vertex, extrude, extrude_margin, apx_mode, seed,
+-- real_metric.
+function simConvex.coacd(obj, options)
+    local sim = require'sim-2'
+    local isOOP = isinstance(obj, sim.Object)
+    if isOOP then
+        obj = obj.handle
+    end
+
+    local code = [=[
+import sim
+import numpy as np
+
+def sysCall_init():
+    pass
+
+def sysCall_cleanup():
+    pass
+
+def shapeMeshWorld(shape):
+    pose = shape.worldPose
+    rot = pose.q.torotation()
+    trans = np.asarray(pose.t, dtype=float).reshape(3)
+    vertices = []
+    indices = []
+    offset = 0
+    for mesh in shape.meshes:
+        v = np.asarray(mesh.vertices, dtype=float)
+        if v.shape[0] == 3:
+            v = v.T
+        v = (rot @ v.T).T + trans
+        idx = np.asarray(mesh.indices, dtype=np.int64).reshape(-1, 3) + offset
+        vertices.append(v)
+        indices.append(idx)
+        offset += len(v)
+    if not vertices:
+        raise RuntimeError('shape has no mesh')
+    return np.vstack(vertices), np.vstack(indices)
+
+def decompose(req):
+    import coacd
+    # Keep CoACD silent by default (no [CoACD] info/progress output).
+    if hasattr(coacd, 'set_log_level'):
+        try:
+            coacd.set_log_level('off')
+        except Exception:
+            pass
+    shape = sim.Object(int(req['shape']))
+    vertices, indices = shapeMeshWorld(shape)
+    options = req.get('options') or {}
+    parts = coacd.run_coacd(coacd.Mesh(vertices, indices), **options)
+    handles = []
+    for part in parts:
+        partVertices = np.asarray(part[0], dtype=float)
+        partIndices = np.asarray(part[1], dtype=np.int64).reshape(-1, 3)
+        newShape = sim.scene.createObject({
+            'type': 'shape',
+            'showEdges': False,
+            'culling': False,
+            'shadingAngle': 0.0,
+            'mesh': {
+                'vertices': sim.Matrix(
+                    3, len(partVertices),
+                    partVertices.T.ravel(order='C').tolist()),
+                'indices': partIndices.ravel(order='C').tolist(),
+                'frameOrigin': sim.Pose([0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]),
+            },
+        })
+        if not newShape.convex:
+            import simConvex
+            oldShape = newShape
+            hull = simConvex.hull([oldShape.handle])
+            newShape = sim.Object(hull) if isinstance(hull, int) else hull
+            sim.scene.removeObjects([oldShape])
+        handles.append(newShape.handle)
+    return handles
+
+def cb(req):
+    try:
+        return {'success': True, 'handles': decompose(req)}
+    except Exception as e:
+        return {'success': False, 'error': str(e)}
+]=]
+
+    local toSend = {shape = obj, options = options or {}}
+
+    -- The Python add-on is only used for this one call, so create it, call it,
+    -- and remove it again. Keep the calling script from advancing while it
+    -- runs, as done by TimeOptimalTrajectory.
+    pcall(function() sim.self:setStepping(true) end)
+
+    local script
+    local s, r = pcall(function()
+        script = sim.app:createObject({
+            type = 'script',
+            ['script.type'] = 'addon',
+            code = code,
+            language = 'python',
+        })
+        script.addOnMenuPath = 'Convex:CoACD'
+        script:init()
+        return script.callFunction(script, 'cb', toSend)
+    end)
+
+    if script then
+        pcall(function() script:remove() end)
+    end
+    pcall(function() sim.self:setStepping(false) end)
+
+    if s ~= true then
+        error('Failed calling CoACD via the generated Python add-on: ' .. tostring(r) .. '\nMake sure Python is configured for CoppeliaSim, and that numpy and coacd are installed: ' .. sim.app.defaultPython .. ' -m pip install pyzmq cbor2 numpy coacd.')
+    end
+
+    if type(r) ~= 'table' or not r.success then
+        local msg = 'coacd failed'
+        if type(r) == 'table' then
+            msg = msg .. ' with following message: ' .. tostring(r.error)
+        else
+            msg = msg .. ': ' .. tostring(r)
+        end
+        error(msg)
+    end
+
+    local convexShapes = r.handles or {}
+
+    if isOOP then
+        return sim.ObjectArray(convexShapes)
+    else
+        return convexShapes
+    end
+end
+
 return simConvex
