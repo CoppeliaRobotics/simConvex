@@ -50,7 +50,7 @@ def sysCall_nonSimulation():
                     "Convex Decomposition",
                     'The resulting selection is effectively empty, indicating '
                     'it does not contain any non-convex shapes that meet the '
-                    'specified inclusion criteria..')
+                    'specified inclusion criteria.')
                 sim.scene.selection = []
         sim.self.reset()
 
